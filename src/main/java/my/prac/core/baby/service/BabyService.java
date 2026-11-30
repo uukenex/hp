@@ -403,7 +403,7 @@ public class BabyService {
                 else if ("SOLID".equals(type)) text = "이유식을 먹였어요 (" + t + ")";
                 else if ("TEMP".equals(type)) text = "체온 " + trimNum(d.getTempC()) + "℃를 기록했어요";
                 else if ("MEDICINE".equals(type)) text = "투약을 기록했어요 (" + d.getMemo() + ")";
-                else if ("DIAPER".equals(type)) text = ("PEE".equals(d.getDetail()) ? "소변" : "POOP".equals(d.getDetail()) ? "대변" : "소변·대변") + " 기저귀를 갈았어요 (" + t + ")";
+                else if ("DIAPER".equals(type)) text = ("PEE".equals(d.getDetail()) ? "소변" : "POOP".equals(d.getDetail()) ? "대변" : "소변·대변") + " 기저귀를 갈았어요 (" + t + ")" + diaperWarn(d.getMemo());
                 else if ("GROWTH".equals(type)) text = "성장을 기록했어요 (" + growthText(d) + ")";
                 else return;
             }
@@ -562,6 +562,14 @@ public class BabyService {
     }
 
     // ===== 사용자 알림 규칙 =====
+
+    /** 빨간색/검정색 변은 위험 신호라 알림에 경고를 덧붙인다 */
+    private static String diaperWarn(String memo) {
+        if (memo == null) return "";
+        boolean red = memo.contains("빨간색"), black = memo.contains("검정색");
+        if (!red && !black) return "";
+        return " ⚠️ " + (red && black ? "빨간색·검정색" : red ? "빨간색" : "검정색") + " 변 - 확인이 필요해요";
+    }
 
     private static final List<String> ALERT_TRIGGERS = Arrays.asList("FEED", "SLEEP_START", "WAKE", "DIAPER");
     /** 알림 시각이 지난 뒤 이 시간(분) 안에 확인된 경우만 발송 (서버가 잠깐 멈췄다 켜져도 오래된 알림이 쏟아지지 않게) */

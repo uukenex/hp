@@ -171,6 +171,7 @@
       <button type="button" data-tab="today" class="on">오늘</button>
       <button type="button" data-tab="stats">통계</button>
       <button type="button" data-tab="growth">성장</button>
+      <button type="button" data-tab="alert">알림</button>
       <button type="button" data-tab="set">설정</button>
     </div>
 
@@ -204,6 +205,7 @@
 
     <section id="tab-stats" style="display:none;"></section>
     <section id="tab-growth" style="display:none;"></section>
+    <section id="tab-alert" style="display:none;"></section>
     <section id="tab-set" style="display:none;"></section>
   </div>
 </div>
@@ -297,10 +299,11 @@ function selectBaby(id) {
 /* ===== 탭 ===== */
 function showTab(name) {
   state.tab = name;
-  ['today', 'stats', 'growth', 'set'].forEach(function(t) { document.getElementById('tab-' + t).style.display = t === name ? 'block' : 'none'; });
+  ['today', 'stats', 'growth', 'alert', 'set'].forEach(function(t) { document.getElementById('tab-' + t).style.display = t === name ? 'block' : 'none'; });
   Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function(b) { b.classList.toggle('on', b.dataset.tab === name); });
   if (name === 'stats') loadStats();
   if (name === 'growth') loadGrowth();
+  if (name === 'alert') renderAlertTab();
   if (name === 'set') renderSettings();
 }
 Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function(b) {
@@ -391,7 +394,10 @@ function paintDay() {
     it.appendChild(el('div', 'tm', sameDay ? hm(l.startAt) : '전날'));
     it.appendChild(el('div', 'ic', TYPES[l.logType].ic));
     var tx = el('div', 'tx');
-    tx.appendChild(el('div', 'a', describe(l) + (l.logType !== 'SLEEP' && l.logType !== 'SOLID' && l.logType !== 'MEDICINE' && l.memo ? ' · ' + l.memo : '')));
+    var danger = l.logType === 'DIAPER' && l.memo && (l.memo.indexOf('빨간색') >= 0 || l.memo.indexOf('검정색') >= 0);
+    var aDiv = el('div', 'a', (danger ? '⚠️ ' : '') + describe(l) + (l.logType !== 'SLEEP' && l.logType !== 'SOLID' && l.logType !== 'MEDICINE' && l.memo ? ' · ' + l.memo : ''));
+    if (danger) { aDiv.style.color = '#ff6b70'; aDiv.style.fontWeight = '700'; }
+    tx.appendChild(aDiv);
     tx.appendChild(el('div', 'b', (l.createdByName ? l.createdByName + ' 기록' : '') ));
     it.appendChild(tx);
     it.addEventListener('click', function() { openSheet(l.logType, l); });
@@ -545,10 +551,15 @@ function openSheet(type, log) {
     }
   } else if (type === 'DIAPER') {
     timeField('시간', 'startAt', true);
-    var conds = ['정상', '묽음', '단단함', '노란색', '녹색', '갈색'];
+    var conds = ['정상', '묽음', '단단함', '노란색', '녹색', '갈색', '빨간색', '검정색'];
     var curD = log && log.memo ? log.memo.split(', ') : [];
     var condBox = labelBox('상태 (선택, 여러 개 가능)');
     var condChips = chipPick(conds.map(function(x) { return [x, x]; }), curD.filter(function(x) { return conds.indexOf(x) >= 0; }), null, true); condBox.appendChild(condChips);
+    Array.prototype.forEach.call(condChips.querySelectorAll('button'), function(cb) {
+      if (cb.textContent === '빨간색') cb.style.cssText += 'border-color:#e5484d;color:#ff7b80;';
+      if (cb.textContent === '검정색') cb.style.cssText += 'border-color:#888;color:#ddd;background:#111;';
+    });
+    condBox.appendChild(el('div', 'muted', '빨간색·검정색 변은 병원 상담이 필요할 수 있어요. 선택하면 기록에 ⚠️ 로 표시돼요.'));
     var tBox = labelBox(editing ? '종류를 누르면 바로 저장됩니다' : '종류를 누르면 바로 저장됩니다');
     var big = el('div', 'big3');
     [['PEE', '💧 소변'], ['POOP', '💩 대변'], ['BOTH', '둘 다']].forEach(function(o) {
@@ -830,8 +841,22 @@ function renderSettings() {
   c3.appendChild(el('div', 'muted', '알림은 이 기기에서 켜야 받을 수 있어요. 화면 위쪽의 알림 버튼을 눌러 주세요.'));
   box.appendChild(c3);
 
-  // 내가 만드는 알림
-  var cA = el('div', 'card'); cA.appendChild(el('h3', null, '알림 만들기'));
+  // 아기 추가/참여/탈퇴
+  var c4 = el('div', 'card'); c4.appendChild(el('h3', null, '기타'));
+  c4.appendChild(btn('다른 아기 추가 / 초대 코드로 참여', 'btn ghost wide', function() { showOnboard(true); }));
+  var lv = btn('이 아기에서 나가기', 'btn danger wide', function() {
+    if (!confirm('이 아기의 보호자에서 나갈까요? 다른 보호자에게는 기록이 그대로 남아 있어요.')) return;
+    post('/baby/api/leave', { babyId: b.babyId }).then(function() { toast('나갔습니다.'); return reloadBabies(); }).catch(function(e) { toast(e.message); });
+  }); lv.style.marginTop = '8px'; c4.appendChild(lv);
+  box.appendChild(c4);
+}
+
+/* ===== 알림 탭 (수유 후 1시간 같은 직접 만드는 알림) ===== */
+function renderAlertTab() {
+  var box = document.getElementById('tab-alert'); box.innerHTML = '';
+  var b = state.baby;
+  function field(parent, label, input) { var w = el('div', 'field'); w.appendChild(el('label', 'l', label)); w.appendChild(input); parent.appendChild(w); }
+  var cA =el('div', 'card'); cA.appendChild(el('h3', null, '알림 만들기'));
   cA.appendChild(el('div', 'muted', '기록한 뒤 정해 둔 시간이 지나면 알려드려요. 예) 수유 1시간 뒤, 잠든 지 1시간 뒤. 알림을 켜 둔 보호자 모두에게 가요.'));
   var AL = { FEED: ['🍼', '수유 후'], SLEEP_START: ['😴', '잠든 후'], WAKE: ['🌞', '깬 후'], DIAPER: ['🩲', '기저귀 후'] };
   var aList = el('div'); aList.style.margin = '10px 0'; cA.appendChild(aList);
@@ -874,17 +899,8 @@ function renderSettings() {
     post('/baby/api/alert/add', { babyId: b.babyId, trigger: tSel.value, minutes: parseInt(mSel.value, 10), label: lbl.value })
       .then(function() { lbl.value = ''; toast('알림을 추가했습니다.'); loadAlerts(); }).catch(function(e) { toast(e.message); });
   }));
-  cA.appendChild(el('div', 'muted', '위 "내 설정"의 시간 알림 받기가 켜져 있고, 이 기기에서 알림 켜기를 해 두어야 받을 수 있어요. 시간은 1분 간격으로 확인해요.'));
+  cA.appendChild(el('div', 'muted', '설정 탭 "내 설정"의 시간 알림 받기가 켜져 있고, 이 기기에서 알림 켜기를 해 두어야 받을 수 있어요. 시간은 1분 간격으로 확인해요.'));
   box.appendChild(cA);
-
-  // 아기 추가/참여/탈퇴
-  var c4 = el('div', 'card'); c4.appendChild(el('h3', null, '기타'));
-  c4.appendChild(btn('다른 아기 추가 / 초대 코드로 참여', 'btn ghost wide', function() { showOnboard(true); }));
-  var lv = btn('이 아기에서 나가기', 'btn danger wide', function() {
-    if (!confirm('이 아기의 보호자에서 나갈까요? 다른 보호자에게는 기록이 그대로 남아 있어요.')) return;
-    post('/baby/api/leave', { babyId: b.babyId }).then(function() { toast('나갔습니다.'); return reloadBabies(); }).catch(function(e) { toast(e.message); });
-  }); lv.style.marginTop = '8px'; c4.appendChild(lv);
-  box.appendChild(c4);
 }
 
 /* ===== 처음 사용 / 아기 추가 / 코드 참여 ===== */
