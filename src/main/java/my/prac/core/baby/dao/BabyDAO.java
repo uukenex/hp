@@ -5,6 +5,7 @@ import java.util.List;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 
+import my.prac.core.baby.dto.BabyAlertDto;
 import my.prac.core.baby.dto.BabyDto;
 import my.prac.core.baby.dto.BabyLogDto;
 import my.prac.core.baby.dto.BabyMemberDto;
@@ -74,4 +75,23 @@ public interface BabyDAO {
     int updateLog(BabyLogDto dto);
 
     int hideLog(@Param("logId") int logId, @Param("babyId") int babyId);
+
+    // ===== 사용자 알림 규칙 =====
+    List<BabyAlertDto> getAlerts(@Param("babyId") int babyId);
+
+    /** 켜져 있는 모든 알림 규칙 (숨김 처리된 아기 제외) */
+    List<BabyAlertDto> getActiveAlerts();
+
+    int countAlerts(@Param("babyId") int babyId);
+
+    int insertAlert(BabyAlertDto dto);
+
+    int updateAlertEnabled(@Param("alertId") int alertId, @Param("babyId") int babyId, @Param("enabled") String enabled);
+
+    int hideAlert(@Param("alertId") int alertId, @Param("babyId") int babyId);
+
+    int updateAlertEvent(@Param("alertId") int alertId, @Param("eventId") long eventId);
+
+    /** 해당 종류의 가장 최근 기록 (기저귀 등) */
+    BabyLogDto getLastOfType(@Param("babyId") int babyId, @Param("logType") String logType);
 }

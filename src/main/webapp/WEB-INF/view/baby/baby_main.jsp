@@ -86,6 +86,24 @@
   .bar .b.amber { background: #EF9F27; }
   .bar .l { font-size: 10px; color: var(--sub); margin-top: 4px; }
 
+  .sm-sum { font-size: 13px; font-weight: 600; line-height: 1.5; margin-bottom: 10px; color: var(--accent-text); }
+  .sm-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .sm-d { width: 46px; flex: none; font-size: 11px; color: var(--sub); white-space: nowrap; }
+  .sm-d.today { color: var(--accent); font-weight: 700; }
+  .sm-t { width: 34px; flex: none; text-align: right; font-size: 10px; color: var(--sub); }
+  .sm-axis { position: relative; flex: 1; height: 14px; font-size: 10px; color: var(--sub); }
+  .sm-axis span { position: absolute; top: 0; transform: translateX(-50%); }
+  .sm-track { position: relative; flex: 1; height: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .sm-grid { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dotted var(--line); }
+  .sm-seg { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: var(--blue); }
+  .sm-seg.nap { background: #EF9F27; }
+  .sm-seg.open { opacity: 0.65; }
+  .sm-avg { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--accent); }
+  .sm-legend { display: flex; gap: 14px; flex-wrap: wrap; margin: 8px 0 4px; font-size: 11px; color: var(--sub); }
+  .sm-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+  .sm-legend i.night { background: var(--blue); } .sm-legend i.nap { background: #EF9F27; }
+  .sm-legend i.avg { width: 0; height: 12px; border-radius: 0; border-left: 2px dashed var(--accent); background: none; }
+
   .field { margin-bottom: 12px; }
   .field label.l { display: block; font-size: 12px; font-weight: 700; margin-bottom: 5px; color: var(--sub); }
   .field input[type=text], .field input[type=date], .field input[type=number], .field input[type=datetime-local], .field select, .field textarea {
@@ -610,9 +628,72 @@ function prefetchGrowth() {
   }).catch(function() {});
 }
 
+/* ===== 수면 시간표 (통계 탭 맨 위) ===== */
+function clockText(min) { return pad(Math.floor(min / 60) % 24) + ':' + pad(min % 60); }
+function sleepCard() {
+  var card = el('div', 'card'); card.appendChild(el('h3', null, '수면 시간표'));
+  var days = state.sleepDays || 14;
+  var chips = el('div', 'chips'); chips.style.marginBottom = '10px';
+  [7, 14, 30].forEach(function(n) {
+    var b = btn(n + '일', n === days ? 'on' : '', function() { state.sleepDays = n; loadStats(); });
+    chips.appendChild(b);
+  });
+  card.appendChild(chips);
+  var body = el('div'); card.appendChild(body);
+  body.appendChild(el('div', 'muted', '불러오는 중…'));
+  api('/baby/api/sleepmap?babyId=' + state.baby.babyId + '&end=' + state.today + '&days=' + days).then(function(m) {
+    body.innerHTML = '';
+    var sum;
+    if (m.nights > 0) {
+      sum = '보통 밤 ' + m.avgBed + '쯤 잠들어 ' + m.avgWake + '쯤 일어나요 (밤잠 ' + dur(m.avgNightMin) + ')';
+      if (m.avgNaps > 0) sum += ' · 낮잠 하루 평균 ' + m.avgNaps + '회';
+    } else {
+      sum = '밤잠 기록이 쌓이면 보통 몇 시에 자는지 알려드려요.';
+    }
+    var sm = el('div', 'sm-sum', sum); body.appendChild(sm);
+
+    var head = el('div', 'sm-row');
+    head.appendChild(el('div', 'sm-d', ''));
+    var ax = el('div', 'sm-axis');
+    [[0, '0'], [25, '6'], [50, '12'], [75, '18'], [100, '24']].forEach(function(t) {
+      var s = el('span', null, t[1]); s.style.left = t[0] + '%';
+      if (t[0] === 0) s.style.transform = 'none'; else if (t[0] === 100) s.style.transform = 'translateX(-100%)';
+      ax.appendChild(s);
+    });
+    head.appendChild(ax); head.appendChild(el('div', 'sm-t', ''));
+    body.appendChild(head);
+
+    m.days.slice().reverse().forEach(function(d) {      // 최근 날짜가 위
+      var row = el('div', 'sm-row');
+      var p = d.date.split('-'); var dt = new Date(+p[0], +p[1] - 1, +p[2]);
+      var lab = el('div', 'sm-d', (+p[1]) + '/' + (+p[2]) + ' ' + DOW[dt.getDay()]);
+      if (d.date === state.today) lab.classList.add('today');
+      row.appendChild(lab);
+      var tr = el('div', 'sm-track');
+      [25, 50, 75].forEach(function(x) { var g = el('div', 'sm-grid'); g.style.left = x + '%'; tr.appendChild(g); });
+      d.segs.forEach(function(sg) {
+        var seg = el('div', 'sm-seg' + (sg.n ? '' : ' nap') + (sg.o ? ' open' : ''));
+        seg.style.left = (sg.s / 14.4) + '%'; seg.style.width = Math.max(0.6, (sg.e - sg.s) / 14.4) + '%';
+        seg.title = clockText(sg.s) + ' ~ ' + (sg.e >= 1440 ? '24:00' : clockText(sg.e));
+        tr.appendChild(seg);
+      });
+      if (m.avgBedMin != null) { var mk = el('div', 'sm-avg'); mk.style.left = (m.avgBedMin / 14.4) + '%'; tr.appendChild(mk); }
+      row.appendChild(tr);
+      row.appendChild(el('div', 'sm-t', d.min ? (Math.round(d.min / 6) / 10) + 'h' : ''));
+      body.appendChild(row);
+    });
+    var lg = el('div', 'sm-legend');
+    lg.innerHTML = '<span><i class="night"></i>밤잠</span><span><i class="nap"></i>낮잠</span><span><i class="avg"></i>평균 잠드는 시각</span>';
+    body.appendChild(lg);
+    body.appendChild(el('div', 'muted', '한 칸이 하루(0시~24시)예요. 자정을 넘긴 잠은 다음 날 줄에 이어서 표시돼요.'));
+  }).catch(function() { body.innerHTML = ''; body.appendChild(el('div', 'muted', '수면 시간표를 불러오지 못했습니다.')); });
+  return card;
+}
+
 /* ===== 통계 탭 ===== */
 function loadStats() {
   var box = document.getElementById('tab-stats'); box.innerHTML = '';
+  box.appendChild(sleepCard());
   api('/baby/api/week?babyId=' + state.baby.babyId + '&end=' + state.today).then(function(days) {
     function chart(title, key, fmt, cls, unit) {
       var card = el('div', 'card'); card.appendChild(el('h3', null, title));
@@ -739,7 +820,7 @@ function renderSettings() {
   field(c3, '나의 호칭 (기록에 표시돼요)', rl);
   function check(label, checked) { var l = el('label'); l.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:14px;'; var i = document.createElement('input'); i.type = 'checkbox'; i.checked = checked; i.style.cssText = 'width:20px;height:20px;accent-color:#D4537E;'; l.appendChild(i); l.appendChild(document.createTextNode(label)); c3.appendChild(l); return i; }
   var na = check('다른 보호자가 무언가 기록하면 알림 받기', b.notifyActivity === 'Y');
-  var nr = check('수유 간격 알림 받기', b.notifyRemind === 'Y');
+  var nr = check('시간 알림 받기 (수유 간격, 직접 만든 알림)', b.notifyRemind === 'Y');
   var wk = check('화면 항상 켜두기 (냉장고에 두고 쓸 때)', wakeWanted());
   wk.addEventListener('change', function() { try { localStorage.setItem('baby_awake', wk.checked ? '1' : '0'); } catch (e) {} applyWakeLock(); toast(wk.checked ? '화면이 꺼지지 않게 합니다.' : '화면 항상 켜두기를 껐습니다.'); });
   c3.appendChild(btn('저장', 'btn primary wide', function() {
@@ -748,6 +829,53 @@ function renderSettings() {
   }));
   c3.appendChild(el('div', 'muted', '알림은 이 기기에서 켜야 받을 수 있어요. 화면 위쪽의 알림 버튼을 눌러 주세요.'));
   box.appendChild(c3);
+
+  // 내가 만드는 알림
+  var cA = el('div', 'card'); cA.appendChild(el('h3', null, '알림 만들기'));
+  cA.appendChild(el('div', 'muted', '기록한 뒤 정해 둔 시간이 지나면 알려드려요. 예) 수유 1시간 뒤, 잠든 지 1시간 뒤. 알림을 켜 둔 보호자 모두에게 가요.'));
+  var AL = { FEED: ['🍼', '수유 후'], SLEEP_START: ['😴', '잠든 후'], WAKE: ['🌞', '깬 후'], DIAPER: ['🩲', '기저귀 후'] };
+  var aList = el('div'); aList.style.margin = '10px 0'; cA.appendChild(aList);
+  function loadAlerts() {
+    api('/baby/api/alerts?babyId=' + b.babyId).then(function(list) {
+      aList.innerHTML = '';
+      if (!list.length) { aList.appendChild(el('div', 'muted', '아직 만든 알림이 없어요.')); return; }
+      list.forEach(function(a) {
+        var r = el('div', 'row'); r.style.cssText = 'padding:8px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;';
+        var info = AL[a.triggerType] || ['⏰', a.triggerType];
+        var tx = el('div', 'grow'); tx.style.minWidth = '0';
+        tx.appendChild(el('div', null, info[0] + ' ' + info[1] + ' ' + dur(a.minutes)));
+        if (a.label) { var lb = el('div', 'muted', a.label); lb.style.margin = '2px 0 0'; tx.appendChild(lb); }
+        r.appendChild(tx);
+        var sw = document.createElement('input'); sw.type = 'checkbox'; sw.checked = a.enabled === 'Y'; sw.style.cssText = 'width:22px;height:22px;accent-color:#D4537E;flex:none;';
+        sw.addEventListener('change', function() {
+          post('/baby/api/alert/toggle', { babyId: b.babyId, alertId: a.alertId, enabled: sw.checked ? 'Y' : 'N' })
+            .then(function() { toast(sw.checked ? '알림을 켰습니다.' : '알림을 껐습니다.'); }).catch(function(e) { toast(e.message); loadAlerts(); });
+        });
+        r.appendChild(sw);
+        var del = btn('✕', 'btn ghost', function() {
+          if (!confirm('이 알림을 삭제할까요?')) return;
+          post('/baby/api/alert/delete', { babyId: b.babyId, alertId: a.alertId }).then(loadAlerts).catch(function(e) { toast(e.message); });
+        });
+        del.style.cssText = 'padding:6px 10px;flex:none;';
+        r.appendChild(del);
+        aList.appendChild(r);
+      });
+    }).catch(function() { aList.innerHTML = ''; aList.appendChild(el('div', 'muted', '알림 목록을 불러오지 못했습니다.')); });
+  }
+  loadAlerts();
+  var tSel = document.createElement('select');
+  Object.keys(AL).forEach(function(k) { var op = document.createElement('option'); op.value = k; op.textContent = AL[k][0] + ' ' + AL[k][1]; tSel.appendChild(op); });
+  var mSel = document.createElement('select');
+  [10, 20, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360].forEach(function(m) { var op = document.createElement('option'); op.value = m; op.textContent = dur(m) + ' 뒤'; mSel.appendChild(op); });
+  mSel.value = '60';
+  var lbl = document.createElement('input'); lbl.type = 'text'; lbl.maxLength = 40; lbl.placeholder = '메모 (선택) 예: 트림 시키기';
+  field(cA, '언제부터 센다면?', tSel); field(cA, '얼마 뒤에 알릴까요?', mSel); field(cA, '알림에 함께 보일 메모', lbl);
+  cA.appendChild(btn('알림 추가', 'btn primary wide', function() {
+    post('/baby/api/alert/add', { babyId: b.babyId, trigger: tSel.value, minutes: parseInt(mSel.value, 10), label: lbl.value })
+      .then(function() { lbl.value = ''; toast('알림을 추가했습니다.'); loadAlerts(); }).catch(function(e) { toast(e.message); });
+  }));
+  cA.appendChild(el('div', 'muted', '위 "내 설정"의 시간 알림 받기가 켜져 있고, 이 기기에서 알림 켜기를 해 두어야 받을 수 있어요. 시간은 1분 간격으로 확인해요.'));
+  box.appendChild(cA);
 
   // 아기 추가/참여/탈퇴
   var c4 = el('div', 'card'); c4.appendChild(el('h3', null, '기타'));

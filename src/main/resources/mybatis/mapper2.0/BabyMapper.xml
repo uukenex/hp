@@ -208,4 +208,57 @@
         UPDATE TBABY_LOG SET IS_HIDDEN = 1 WHERE LOG_ID = #{logId} AND BABY_ID = #{babyId}
     </update>
 
+
+    <!-- ==================== 사용자 알림 규칙 ==================== -->
+
+    <sql id="alertCols">A.ALERT_ID, A.BABY_ID, A.TRIGGER_TYPE, A.MINUTES, A.LABEL, A.ENABLED, A.LAST_EVENT_ID, A.CREATED_BY</sql>
+
+    <select id="getAlerts" resultType="my.prac.core.baby.dto.BabyAlertDto">
+        SELECT <include refid="alertCols"/>
+        FROM TBABY_ALERT A
+        WHERE A.BABY_ID = #{babyId} AND A.IS_HIDDEN = 0
+        ORDER BY A.ALERT_ID
+    </select>
+
+    <select id="getActiveAlerts" resultType="my.prac.core.baby.dto.BabyAlertDto">
+        SELECT <include refid="alertCols"/>
+        FROM TBABY_ALERT A
+        JOIN TBABY_BABY B ON B.BABY_ID = A.BABY_ID AND B.IS_HIDDEN = 0
+        WHERE A.IS_HIDDEN = 0 AND A.ENABLED = 'Y'
+    </select>
+
+    <select id="countAlerts" resultType="int">
+        SELECT COUNT(*) FROM TBABY_ALERT WHERE BABY_ID = #{babyId} AND IS_HIDDEN = 0
+    </select>
+
+    <insert id="insertAlert" parameterType="my.prac.core.baby.dto.BabyAlertDto">
+        <selectKey keyProperty="alertId" resultType="int" order="BEFORE">
+            SELECT TBABY_ALERT_SEQ.NEXTVAL FROM DUAL
+        </selectKey>
+        INSERT INTO TBABY_ALERT (ALERT_ID, BABY_ID, TRIGGER_TYPE, MINUTES, LABEL, ENABLED, CREATED_BY, CREATED_AT, IS_HIDDEN)
+        VALUES (#{alertId}, #{babyId}, #{triggerType}, #{minutes}, #{label, jdbcType=VARCHAR}, 'Y', #{createdBy}, SYSDATE, 0)
+    </insert>
+
+    <update id="updateAlertEnabled">
+        UPDATE TBABY_ALERT SET ENABLED = #{enabled}, LAST_EVENT_ID = NULL
+        WHERE ALERT_ID = #{alertId} AND BABY_ID = #{babyId} AND IS_HIDDEN = 0
+    </update>
+
+    <update id="hideAlert">
+        UPDATE TBABY_ALERT SET IS_HIDDEN = 1 WHERE ALERT_ID = #{alertId} AND BABY_ID = #{babyId}
+    </update>
+
+    <update id="updateAlertEvent">
+        UPDATE TBABY_ALERT SET LAST_EVENT_ID = #{eventId} WHERE ALERT_ID = #{alertId}
+    </update>
+
+    <select id="getLastOfType" resultType="my.prac.core.baby.dto.BabyLogDto">
+        SELECT * FROM (
+            SELECT <include refid="logCols"/>
+            <include refid="logJoins"/>
+            WHERE L.BABY_ID = #{babyId} AND L.IS_HIDDEN = 0 AND L.LOG_TYPE = #{logType}
+            ORDER BY L.START_AT DESC, L.LOG_ID DESC
+        ) WHERE ROWNUM = 1
+    </select>
+
 </mapper>

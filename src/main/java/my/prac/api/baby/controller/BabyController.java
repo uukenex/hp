@@ -180,6 +180,57 @@ public class BabyController {
         }
     }
 
+    /** 일자별 수면 시간표 (days: 7/14/30) */
+    @GetMapping("/api/sleepmap")
+    @ResponseBody
+    public ResponseEntity<Object> sleepMap(@RequestParam int babyId, @RequestParam String end,
+                                           @RequestParam(defaultValue = "14") int days, HttpSession session) {
+        if (!babyService.isMember(babyId, kakaoId(session))) return new ResponseEntity<Object>(HttpStatus.FORBIDDEN);
+        try {
+            return new ResponseEntity<Object>(babyService.sleepMap(babyId, LocalDate.parse(end), days), HttpStatus.OK);
+        } catch (Exception e) {
+            return new ResponseEntity<Object>(HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    // ===== 사용자 알림 규칙 =====
+
+    @GetMapping("/api/alerts")
+    @ResponseBody
+    public ResponseEntity<Object> alerts(@RequestParam int babyId, HttpSession session) {
+        if (!babyService.isMember(babyId, kakaoId(session))) return new ResponseEntity<Object>(HttpStatus.FORBIDDEN);
+        return new ResponseEntity<Object>(babyService.alerts(babyId), HttpStatus.OK);
+    }
+
+    @PostMapping("/api/alert/add")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> addAlert(@RequestBody Map<String, Object> body, HttpSession session) {
+        String me = kakaoId(session);
+        int babyId = num(body, "babyId");
+        if (!babyService.isMember(babyId, me)) return status(HttpStatus.FORBIDDEN);
+        String err = babyService.addAlert(babyId, me, str(body, "trigger"), num(body, "minutes"), str(body, "label"));
+        if (err != null) return bad(err);
+        return ok(babyService.mapOf("ok", true));
+    }
+
+    @PostMapping("/api/alert/toggle")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> toggleAlert(@RequestBody Map<String, Object> body, HttpSession session) {
+        int babyId = num(body, "babyId");
+        if (!babyService.isMember(babyId, kakaoId(session))) return status(HttpStatus.FORBIDDEN);
+        babyService.setAlertEnabled(num(body, "alertId"), babyId, "Y".equals(str(body, "enabled")));
+        return ok(babyService.mapOf("ok", true));
+    }
+
+    @PostMapping("/api/alert/delete")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> deleteAlert(@RequestBody Map<String, Object> body, HttpSession session) {
+        int babyId = num(body, "babyId");
+        if (!babyService.isMember(babyId, kakaoId(session))) return status(HttpStatus.FORBIDDEN);
+        babyService.deleteAlert(num(body, "alertId"), babyId);
+        return ok(babyService.mapOf("ok", true));
+    }
+
     @GetMapping("/api/growth")
     @ResponseBody
     public ResponseEntity<Object> growth(@RequestParam int babyId, HttpSession session) {

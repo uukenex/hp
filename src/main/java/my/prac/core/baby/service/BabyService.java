@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import my.prac.core.baby.dao.BabyDAO;
+import my.prac.core.baby.dto.BabyAlertDto;
 import my.prac.core.baby.dto.BabyDto;
 import my.prac.core.baby.dto.BabyLogDto;
 import my.prac.core.baby.dto.BabyMemberDto;
@@ -462,6 +463,196 @@ public class BabyService {
                 }
             } catch (Exception e) {
                 logger.warn("수유 알림 처리 실패 baby={}", baby.getBabyId(), e);
+            }
+        }
+        return sent;
+    }
+
+    // ===== 수면 시간표 =====
+
+    private static boolean isNightStart(LocalDateTime s) {
+        int h = s.getHour();
+        return h >= 19 || h < 6;   // 시작 시각 기준 밤잠 (일일 요약과 같은 기준)
+    }
+
+    /** 최근 days일의 일자별 수면 구간(그날 0시 기준 분)과 평균 취침/기상 시각 */
+    public Map<String, Object> sleepMap(int babyId, LocalDate endDay, int days) {
+        days = Math.max(1, Math.min(30, days));
+        LocalDate start = endDay.minusDays(days - 1);
+        LocalDateTime now = now();
+        List<BabyLogDto> sleeps = new ArrayList<BabyLogDto>();
+        for (BabyLogDto l : dao.getLogsRange(babyId, fmt(start.atStartOfDay()), fmt(endDay.plusDays(1).atStartOfDay()))) {
+            if ("SLEEP".equals(l.getLogType())) sleeps.add(l);
+        }
+
+        List<Map<String, Object>> dayList = new ArrayList<Map<String, Object>>();
+        long totalMin = 0;
+        int daysWithData = 0;
+        for (int i = 0; i < days; i++) {
+            LocalDate d = start.plusDays(i);
+            LocalDateTime ds = d.atStartOfDay(), de = d.plusDays(1).atStartOfDay();
+            List<Map<String, Object>> segs = new ArrayList<Map<String, Object>>();
+            long dayMin = 0;
+            for (BabyLogDto l : sleeps) {
+                LocalDateTime s = parse(l.getStartAt());
+                LocalDateTime e = l.getEndAt() == null ? now : parse(l.getEndAt());
+                LocalDateTime a = s.isAfter(ds) ? s : ds;
+                LocalDateTime b = e.isBefore(de) ? e : de;
+                long from = Duration.between(ds, a).toMinutes(), to = Duration.between(ds, b).toMinutes();
+                if (to <= from) continue;
+                dayMin += to - from;
+                Map<String, Object> seg = new LinkedHashMap<String, Object>();
+                seg.put("s", from);
+                seg.put("e", to);
+                seg.put("n", isNightStart(s));
+                seg.put("o", l.getEndAt() == null);
+                segs.add(seg);
+            }
+            if (dayMin > 0) { totalMin += dayMin; daysWithData++; }
+            Map<String, Object> dm = new LinkedHashMap<String, Object>();
+            dm.put("date", d.toString());
+            dm.put("min", dayMin);
+            dm.put("segs", segs);
+            dayList.add(dm);
+        }
+
+        // 밤마다 가장 긴 밤잠의 취침/기상 시각 (그날 18시 기준 분으로 평균)
+        Map<LocalDate, BabyLogDto> longest = new HashMap<LocalDate, BabyLogDto>();
+        for (BabyLogDto l : sleeps) {
+            if (l.getEndAt() == null) continue;
+            LocalDateTime s = parse(l.getStartAt());
+            if (!isNightStart(s)) continue;
+            LocalDate night = s.getHour() < 6 ? s.toLocalDate().minusDays(1) : s.toLocalDate();
+            if (night.isBefore(start.minusDays(1)) || night.isAfter(endDay)) continue;
+            BabyLogDto cur = longest.get(night);
+            if (cur == null || Duration.between(s, parse(l.getEndAt())).compareTo(Duration.between(parse(cur.getStartAt()), parse(cur.getEndAt()))) > 0) longest.put(night, l);
+        }
+        long bedSum = 0, wakeSum = 0, nightLenSum = 0;
+        for (Map.Entry<LocalDate, BabyLogDto> en : longest.entrySet()) {
+            LocalDateTime base = en.getKey().atTime(18, 0);
+            LocalDateTime s = parse(en.getValue().getStartAt()), e = parse(en.getValue().getEndAt());
+            bedSum += Duration.between(base, s).toMinutes();
+            wakeSum += Duration.between(base, e).toMinutes();
+            nightLenSum += Duration.between(s, e).toMinutes();
+        }
+        int nights = longest.size();
+        int naps = 0;
+        for (BabyLogDto l : sleeps) {
+            LocalDateTime s = parse(l.getStartAt());
+            if (!isNightStart(s) && !s.toLocalDate().isBefore(start) && !s.toLocalDate().isAfter(endDay)) naps++;
+        }
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("days", dayList);
+        out.put("nights", nights);
+        if (nights > 0) {
+            out.put("avgBed", clockFrom18(bedSum / nights));
+            out.put("avgWake", clockFrom18(wakeSum / nights));
+            out.put("avgBedMin", ((bedSum / nights) + 18 * 60) % (24 * 60));   // 그래프 기준선용 (0시 기준 분)
+            out.put("avgNightMin", nightLenSum / nights);
+        }
+        out.put("avgNaps", daysWithData == 0 ? 0 : Math.round(naps * 10.0 / daysWithData) / 10.0);
+        out.put("avgSleepMin", daysWithData == 0 ? 0 : totalMin / daysWithData);
+        return out;
+    }
+
+    private static String clockFrom18(long minutesFrom18) {
+        long m = ((minutesFrom18 + 18 * 60) % (24 * 60) + 24 * 60) % (24 * 60);
+        return String.format("%02d:%02d", m / 60, m % 60);
+    }
+
+    // ===== 사용자 알림 규칙 =====
+
+    private static final List<String> ALERT_TRIGGERS = Arrays.asList("FEED", "SLEEP_START", "WAKE", "DIAPER");
+    /** 알림 시각이 지난 뒤 이 시간(분) 안에 확인된 경우만 발송 (서버가 잠깐 멈췄다 켜져도 오래된 알림이 쏟아지지 않게) */
+    private static final long ALERT_LATE_MIN = 20;
+    private static final int MAX_ALERTS = 20;
+
+    public List<BabyAlertDto> alerts(int babyId) {
+        return dao.getAlerts(babyId);
+    }
+
+    /** 알림 규칙 추가. 문제가 있으면 오류 메시지, 성공이면 null */
+    public String addAlert(int babyId, String me, String trigger, int minutes, String label) {
+        if (!ALERT_TRIGGERS.contains(trigger)) return "알림 종류를 확인해 주세요.";
+        if (minutes < 5 || minutes > 720) return "시간은 5분 이상 12시간 이하로 선택해 주세요.";
+        if (dao.countAlerts(babyId) >= MAX_ALERTS) return "알림은 최대 " + MAX_ALERTS + "개까지 만들 수 있어요.";
+        String lb = stripEmoji(label).trim();
+        if (lb.length() > 60) lb = lb.substring(0, 60);
+        BabyAlertDto a = new BabyAlertDto();
+        a.setBabyId(babyId);
+        a.setTriggerType(trigger);
+        a.setMinutes(minutes);
+        a.setLabel(lb.isEmpty() ? null : lb);
+        a.setCreatedBy(me);
+        dao.insertAlert(a);
+        return null;
+    }
+
+    public boolean setAlertEnabled(int alertId, int babyId, boolean on) {
+        return dao.updateAlertEnabled(alertId, babyId, on ? "Y" : "N") > 0;
+    }
+
+    public boolean deleteAlert(int alertId, int babyId) {
+        return dao.hideAlert(alertId, babyId) > 0;
+    }
+
+    private BabyLogDto alertEvent(BabyAlertDto a, Map<String, BabyLogDto> cache) {
+        String key = a.getBabyId() + ":" + a.getTriggerType();
+        if (cache.containsKey(key)) return cache.get(key);
+        BabyLogDto ev;
+        switch (a.getTriggerType()) {
+            case "FEED": ev = dao.getLastFeed(a.getBabyId()); break;
+            case "SLEEP_START": ev = dao.getOpenSleep(a.getBabyId()); break;                  // 아직 자는 중일 때만
+            case "WAKE": ev = dao.getOpenSleep(a.getBabyId()) != null ? null : dao.getLastSleepEnd(a.getBabyId()); break;   // 깨어 있을 때만
+            case "DIAPER": ev = dao.getLastOfType(a.getBabyId(), "DIAPER"); break;
+            default: ev = null;
+        }
+        cache.put(key, ev);
+        return ev;
+    }
+
+    /** 1분마다: 사용자가 만든 알림 규칙 중 시간이 된 것을 보호자들에게 발송. 발송한 건수 반환 */
+    public int sendCustomAlerts() {
+        int sent = 0;
+        LocalDateTime now = now();
+        Map<String, BabyLogDto> cache = new HashMap<String, BabyLogDto>();
+        Map<Integer, List<BabyMemberDto>> memberCache = new HashMap<Integer, List<BabyMemberDto>>();
+        Map<Integer, BabyDto> babyCache = new HashMap<Integer, BabyDto>();
+        for (BabyAlertDto a : dao.getActiveAlerts()) {
+            try {
+                BabyLogDto ev = alertEvent(a, cache);
+                if (ev == null) continue;
+                boolean wake = "WAKE".equals(a.getTriggerType());
+                LocalDateTime at = parse(wake ? ev.getEndAt() : ev.getStartAt());
+                long elapsed = Duration.between(at, now).toMinutes();
+                if (elapsed < a.getMinutes() || elapsed > a.getMinutes() + ALERT_LATE_MIN) continue;
+                if (a.getLastEventId() != null && a.getLastEventId() == ev.getLogId()) continue;   // 이 기록에 대해 이미 알림
+                dao.updateAlertEvent(a.getAlertId(), ev.getLogId());   // 먼저 기록해 중복 발송 방지
+
+                String t = at.toLocalTime().toString();
+                String text;
+                switch (a.getTriggerType()) {
+                    case "FEED": text = "마지막 수유 후 " + durationText(a.getMinutes()) + "이 지났어요 (" + t + (ev.getMl() != null ? ", " + trimNum(ev.getMl()) + "ml" : "") + ")"; break;
+                    case "SLEEP_START": text = "잠든 지 " + durationText(a.getMinutes()) + "이 지났어요 (" + t + "부터)"; break;
+                    case "WAKE": text = "깬 지 " + durationText(a.getMinutes()) + "이 지났어요 (" + t + "에 깼어요)"; break;
+                    default: text = "마지막 기저귀 후 " + durationText(a.getMinutes()) + "이 지났어요 (" + t + ")"; break;
+                }
+                String body = (a.getLabel() == null || a.getLabel().isEmpty() ? "" : a.getLabel() + " · ") + text;
+
+                BabyDto baby = babyCache.get(a.getBabyId());
+                if (baby == null) { baby = dao.getBaby(a.getBabyId()); babyCache.put(a.getBabyId(), baby); }
+                if (baby == null) continue;
+                List<BabyMemberDto> members = memberCache.get(a.getBabyId());
+                if (members == null) { members = dao.getMembers(a.getBabyId()); memberCache.put(a.getBabyId(), members); }
+                for (BabyMemberDto m : members) {
+                    if (!"Y".equals(m.getNotifyRemind())) continue;
+                    pushService.sendToUserApp(m.getKakaoId(), APP, "BABY", "⏰ " + baby.getName(), body, "main", "icon/192.png",
+                            "baby-alert-" + a.getAlertId());
+                    sent++;
+                }
+            } catch (Exception e) {
+                logger.warn("사용자 알림 처리 실패 alert={}", a.getAlertId(), e);
             }
         }
         return sent;
