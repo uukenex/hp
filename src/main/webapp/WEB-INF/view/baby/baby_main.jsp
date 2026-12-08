@@ -86,7 +86,6 @@
   .bar .b.amber { background: #EF9F27; }
   .bar .l { font-size: 10px; color: var(--sub); margin-top: 4px; }
 
-  .sm-sum { font-size: 13px; font-weight: 600; line-height: 1.5; margin-bottom: 10px; color: var(--accent-text); }
   .sm-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
   .sm-d { width: 46px; flex: none; font-size: 11px; color: var(--sub); white-space: nowrap; }
   .sm-d.today { color: var(--accent); font-weight: 700; }
@@ -98,11 +97,9 @@
   .sm-seg { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: var(--blue); }
   .sm-seg.nap { background: #EF9F27; }
   .sm-seg.open { opacity: 0.65; }
-  .sm-avg { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--accent); }
   .sm-legend { display: flex; gap: 14px; flex-wrap: wrap; margin: 8px 0 4px; font-size: 11px; color: var(--sub); }
   .sm-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
   .sm-legend i.night { background: var(--blue); } .sm-legend i.nap { background: #EF9F27; }
-  .sm-legend i.avg { width: 0; height: 12px; border-radius: 0; border-left: 2px dashed var(--accent); background: none; }
 
   .field { margin-bottom: 12px; }
   .field label.l { display: block; font-size: 12px; font-weight: 700; margin-bottom: 5px; color: var(--sub); }
@@ -654,14 +651,8 @@ function sleepCard() {
   body.appendChild(el('div', 'muted', '불러오는 중…'));
   api('/baby/api/sleepmap?babyId=' + state.baby.babyId + '&end=' + state.today + '&days=' + days).then(function(m) {
     body.innerHTML = '';
-    var sum;
-    if (m.nights > 0) {
-      sum = '보통 밤 ' + m.avgBed + '쯤 잠들어 ' + m.avgWake + '쯤 일어나요 (밤잠 ' + dur(m.avgNightMin) + ')';
-      if (m.avgNaps > 0) sum += ' · 낮잠 하루 평균 ' + m.avgNaps + '회';
-    } else {
-      sum = '밤잠 기록이 쌓이면 보통 몇 시에 자는지 알려드려요.';
-    }
-    var sm = el('div', 'sm-sum', sum); body.appendChild(sm);
+    var recorded = m.days.filter(function(d) { return d.segs.length > 0; });   // 수면 기록이 있는 날만
+    if (!recorded.length) { body.appendChild(el('div', 'muted', '이 기간에 저장된 수면 기록이 없어요.')); return; }
 
     var head = el('div', 'sm-row');
     head.appendChild(el('div', 'sm-d', ''));
@@ -674,7 +665,7 @@ function sleepCard() {
     head.appendChild(ax); head.appendChild(el('div', 'sm-t', ''));
     body.appendChild(head);
 
-    m.days.slice().reverse().forEach(function(d) {      // 최근 날짜가 위
+    recorded.reverse().forEach(function(d) {      // 최근 날짜가 위
       var row = el('div', 'sm-row');
       var p = d.date.split('-'); var dt = new Date(+p[0], +p[1] - 1, +p[2]);
       var lab = el('div', 'sm-d', (+p[1]) + '/' + (+p[2]) + ' ' + DOW[dt.getDay()]);
@@ -688,13 +679,12 @@ function sleepCard() {
         seg.title = clockText(sg.s) + ' ~ ' + (sg.e >= 1440 ? '24:00' : clockText(sg.e));
         tr.appendChild(seg);
       });
-      if (m.avgBedMin != null) { var mk = el('div', 'sm-avg'); mk.style.left = (m.avgBedMin / 14.4) + '%'; tr.appendChild(mk); }
       row.appendChild(tr);
       row.appendChild(el('div', 'sm-t', d.min ? (Math.round(d.min / 6) / 10) + 'h' : ''));
       body.appendChild(row);
     });
     var lg = el('div', 'sm-legend');
-    lg.innerHTML = '<span><i class="night"></i>밤잠</span><span><i class="nap"></i>낮잠</span><span><i class="avg"></i>평균 잠드는 시각</span>';
+    lg.innerHTML = '<span><i class="night"></i>밤잠</span><span><i class="nap"></i>낮잠</span>';
     body.appendChild(lg);
     body.appendChild(el('div', 'muted', '한 칸이 하루(0시~24시)예요. 자정을 넘긴 잠은 다음 날 줄에 이어서 표시돼요.'));
   }).catch(function() { body.innerHTML = ''; body.appendChild(el('div', 'muted', '수면 시간표를 불러오지 못했습니다.')); });
