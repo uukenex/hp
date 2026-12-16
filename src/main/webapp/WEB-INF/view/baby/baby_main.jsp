@@ -194,6 +194,7 @@
         <button type="button" onclick="openSheet('GROWTH')"><span class="ic">📏</span>성장</button>
         <button type="button" onclick="openSheet('TEMP')"><span class="ic">🌡️</span>체온</button>
         <button type="button" onclick="openSheet('MEDICINE')"><span class="ic">💊</span>투약</button>
+        <button type="button" id="painBtn" style="grid-column:1/-1;" onclick="openSheet('PAIN')"><span class="ic" id="painIc">🤰</span><span id="painBtnTxt">엄마 배아픔</span></button>
       </div>
 
       <div class="sum" id="sum"></div>
@@ -217,7 +218,7 @@ var DOW = ['일', '월', '화', '수', '목', '금', '토'];
 var TYPES = {
   FORMULA: { ic: '🍼', name: '분유' }, BREAST: { ic: '🤱', name: '모유' }, SOLID: { ic: '🥣', name: '이유식' },
   SLEEP: { ic: '😴', name: '수면' }, DIAPER: { ic: '🩲', name: '기저귀' }, GROWTH: { ic: '📏', name: '성장' },
-  TEMP: { ic: '🌡️', name: '체온' }, MEDICINE: { ic: '💊', name: '투약' }
+  TEMP: { ic: '🌡️', name: '체온' }, MEDICINE: { ic: '💊', name: '투약' }, PAIN: { ic: '🤰', name: '배아픔' }
 };
 
 var state = { babies: [], baby: null, today: '', date: '', logs: [], summary: null, tab: 'today' };
@@ -334,6 +335,17 @@ function describe(l) {
     var m = Math.round((new Date(fromServer(l.endAt)) - new Date(fromServer(l.startAt))) / 60000);
     return '수면 ' + dur(m) + ' (' + hm(l.startAt) + '~' + hm(l.endAt) + ')';
   }
+  if (t === 'PAIN') {
+    var txt = '배 아픈 중 (' + hm(l.startAt) + '~)';
+    if (l.endAt) {
+      var pm = Math.round((new Date(fromServer(l.endAt)) - new Date(fromServer(l.startAt))) / 60000);
+      txt = '배아픔 ' + dur(pm) + ' (' + hm(l.startAt) + '~' + hm(l.endAt) + ')';
+    }
+    var prev = null;   // 바로 앞 배아픔이 시작한 시각과의 간격
+    state.logs.forEach(function(x) { if (x.logType === 'PAIN' && x.startAt < l.startAt && (!prev || x.startAt > prev)) prev = x.startAt; });
+    if (prev) txt += ' · 간격 ' + dur(Math.round((new Date(fromServer(l.startAt)) - new Date(fromServer(prev))) / 60000));
+    return txt;
+  }
   if (t === 'DIAPER') return l.detail === 'PEE' ? '소변' : l.detail === 'POOP' ? '대변' : '소변 + 대변';
   if (t === 'GROWTH') {
     var p = [];
@@ -372,6 +384,11 @@ function paintDay() {
     document.getElementById('stSleep').textContent = st.awakeMin != null ? dur(st.awakeMin) : '-';
     document.getElementById('stSleepSub').textContent = st.awakeMin != null ? '깬 지 경과' : '기록 없음';
   }
+
+  // 배아픔 상태
+  document.getElementById('painBtnTxt').textContent = st.paining ? '괜찮아짐 (' + hm(st.painStartAt) + '부터 아픔)' : '엄마 배아픔';
+  document.getElementById('painIc').textContent = st.paining ? '😌' : '🤰';
+  document.getElementById('painBtn').style.borderColor = st.paining ? '#e5484d' : '';
 
   // 일일 요약
   var sum = document.getElementById('sum'); sum.innerHTML = '';
@@ -469,7 +486,8 @@ function openSheet(type, log) {
   // 수면: 자는 중이면 "깼어요"로 진행(진행 중인 수면 기록을 완성)
   var sleepWake = false;
   if (type === 'SLEEP' && !editing && open.sleeping) { sleepWake = true; }
-  document.getElementById('sheetTitle').textContent = TYPES[type].ic + ' ' + TYPES[type].name + (editing ? ' 수정' : sleepWake ? ' · 깼어요' : ' 기록');
+  var painEnd = type === 'PAIN' && !editing && !!open.paining;
+  document.getElementById('sheetTitle').textContent = TYPES[type].ic + ' ' + TYPES[type].name + (editing ? ' 수정' : sleepWake ? ' · 깼어요' : painEnd ? ' · 괜찮아짐' : ' 기록');
 
   var f = { startAt: log ? fromServer(log.startAt) : nowLocalInput(), endAt: log && log.endAt ? fromServer(log.endAt) : '' };
   var err = el('div', 'err');
@@ -546,6 +564,18 @@ function openSheet(type, log) {
       }
       collect = function() { return {}; };
     }
+  } else if (type === 'PAIN') {
+    if (painEnd) {
+      f.startAt = fromServer(open.painStartAt);
+      body.appendChild(el('div', 'muted', hm(open.painStartAt) + '부터 아팠어요. 괜찮아진 시간을 확인해 주세요.'));
+      f.endAt = nowLocalInput();
+      timeField('괜찮아진 시간', 'endAt', true);
+      collect = function() { return { _ease: true }; };
+    } else {
+      timeField('아프기 시작한 시간', 'startAt', true);
+      if (editing) timeField('괜찮아진 시간 (비워 두면 아픈 중)', 'endAt', false);
+      collect = function() { return {}; };
+    }
   } else if (type === 'DIAPER') {
     timeField('시간', 'startAt', true);
     var conds = ['정상', '묽음', '단단함', '노란색', '녹색', '갈색', '빨간색', '검정색'];
@@ -600,6 +630,8 @@ function openSheet(type, log) {
     for (var k2 in extra) if (extra.hasOwnProperty(k2) && k2.charAt(0) !== '_') rec[k2] = extra[k2];
     if (extra._wake) {   // 진행 중인 수면 기록에 끝 시간만 채움
       rec.logId = open.sleepLogId; rec.startAt = toServer(f.startAt); rec.endAt = toServer(f.endAt);
+    } else if (extra._ease) {   // 아픈 중 기록에 괜찮아진 시간만 채움
+      rec.logId = open.painLogId; rec.startAt = toServer(f.startAt); rec.endAt = toServer(f.endAt);
     } else if (extra.endAt !== undefined) {
       rec.endAt = toServer(extra.endAt) || null;
     }

@@ -129,7 +129,7 @@
         WHERE L.BABY_ID = #{babyId} AND L.IS_HIDDEN = 0
           AND L.START_AT &lt; TO_DATE(#{to}, 'YYYY-MM-DD HH24:MI')
           AND ( NVL(L.END_AT, L.START_AT) &gt;= TO_DATE(#{from}, 'YYYY-MM-DD HH24:MI')
-                OR (L.LOG_TYPE = 'SLEEP' AND L.END_AT IS NULL) )
+                OR (L.LOG_TYPE IN ('SLEEP', 'PAIN') AND L.END_AT IS NULL) )
         ORDER BY L.START_AT, L.LOG_ID
     </select>
 
@@ -153,6 +153,15 @@
             SELECT <include refid="logCols"/>
             <include refid="logJoins"/>
             WHERE L.BABY_ID = #{babyId} AND L.IS_HIDDEN = 0 AND L.LOG_TYPE = 'SLEEP' AND L.END_AT IS NULL
+            ORDER BY L.START_AT DESC
+        ) WHERE ROWNUM = 1
+    </select>
+
+    <select id="getOpenPain" resultType="my.prac.core.baby.dto.BabyLogDto">
+        SELECT * FROM (
+            SELECT <include refid="logCols"/>
+            <include refid="logJoins"/>
+            WHERE L.BABY_ID = #{babyId} AND L.IS_HIDDEN = 0 AND L.LOG_TYPE = 'PAIN' AND L.END_AT IS NULL
             ORDER BY L.START_AT DESC
         ) WHERE ROWNUM = 1
     </select>

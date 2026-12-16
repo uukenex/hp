@@ -162,7 +162,7 @@ public class BabyService {
     /** 입력값 검증/정리. 문제가 있으면 오류 메시지 */
     public String normalize(BabyLogDto d) {
         String t = d.getLogType();
-        if (!Arrays.asList("FORMULA", "BREAST", "SOLID", "SLEEP", "DIAPER", "GROWTH", "TEMP", "MEDICINE").contains(t)) return "기록 종류를 확인해 주세요.";
+        if (!Arrays.asList("FORMULA", "BREAST", "SOLID", "SLEEP", "DIAPER", "GROWTH", "TEMP", "MEDICINE", "PAIN").contains(t)) return "기록 종류를 확인해 주세요.";
         LocalDateTime start, end = null;
         try {
             start = parse(d.getStartAt());
@@ -174,7 +174,7 @@ public class BabyService {
         if (end != null && end.isBefore(start)) return "끝나는 시간이 시작 시간보다 빠릅니다.";
         d.setStartAt(fmt(start));
         d.setEndAt(end == null ? null : fmt(end));
-        if (!"SLEEP".equals(t) && !"BREAST".equals(t)) d.setEndAt(null);
+        if (!"SLEEP".equals(t) && !"BREAST".equals(t) && !"PAIN".equals(t)) d.setEndAt(null);
 
         String memo = stripEmoji(d.getMemo());
         d.setMemo(memo.length() > 300 ? memo.substring(0, 300) : memo);
@@ -232,6 +232,10 @@ public class BabyService {
             BabyLogDto open = dao.getOpenSleep(d.getBabyId());
             if (open != null && open.getLogId() != d.getLogId()) return "이미 자는 중으로 기록되어 있습니다.";
         }
+        if ("PAIN".equals(d.getLogType()) && d.getEndAt() == null) {    // 아픈 중 기록도 하나만
+            BabyLogDto open = dao.getOpenPain(d.getBabyId());
+            if (open != null && open.getLogId() != d.getLogId()) return "이미 배가 아픈 중으로 기록되어 있습니다.";
+        }
         if (before == null) {
             d.setCreatedBy(me);
             dao.insertLog(d);
@@ -276,6 +280,12 @@ public class BabyService {
         } else {
             status.put("sleeping", false);
             if (lastWake != null) status.put("awakeMin", Duration.between(parse(lastWake.getEndAt()), now).toMinutes());
+        }
+        BabyLogDto openPain = dao.getOpenPain(babyId);
+        if (openPain != null) {
+            status.put("paining", true);
+            status.put("painStartAt", openPain.getStartAt());
+            status.put("painLogId", openPain.getLogId());
         }
         m.put("status", status);
         return m;
@@ -393,6 +403,18 @@ public class BabyService {
                     live = true;
                 }
                 if (!live) return;
+            } else if ("PAIN".equals(type)) {
+                boolean eased = d.getEndAt() != null && (before == null || before.getEndAt() == null);
+                if (eased) {
+                    if (Duration.between(parse(d.getEndAt()), now).toMinutes() > LIVE_WINDOW_MIN) return;
+                    long min = Duration.between(parse(d.getStartAt()), parse(d.getEndAt())).toMinutes();
+                    text = "엄마 배아픔이 괜찮아졌어요 (" + durationText(min) + " 동안)";
+                } else if (d.getEndAt() == null && before == null) {
+                    if (Duration.between(parse(d.getStartAt()), now).toMinutes() > LIVE_WINDOW_MIN) return;
+                    text = "엄마 배가 아프기 시작했어요 (" + parse(d.getStartAt()).toLocalTime() + ")";
+                } else {
+                    text = "배아픔 기록을 수정했어요";
+                }
             } else {
                 if (before != null) { sendToMembers(d.getBabyId(), me, typeLabel(type) + " 기록을 수정했어요"); return; }   // 다른 기기 화면 동기화 겸 알림
                 live = Duration.between(parse(d.getStartAt()), now).toMinutes() <= LIVE_WINDOW_MIN;
@@ -422,6 +444,7 @@ public class BabyService {
         if ("GROWTH".equals(t)) return "성장";
         if ("TEMP".equals(t)) return "체온";
         if ("MEDICINE".equals(t)) return "투약";
+        if ("PAIN".equals(t)) return "배아픔";
         return "";
     }
 

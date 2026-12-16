@@ -65,6 +65,8 @@ public interface BabyDAO {
     /** 아직 끝나지 않은(자는 중인) 수면 기록 */
     BabyLogDto getOpenSleep(@Param("babyId") int babyId);
 
+    BabyLogDto getOpenPain(@Param("babyId") int babyId);
+
     /** 가장 최근에 끝난 수면 기록 */
     BabyLogDto getLastSleepEnd(@Param("babyId") int babyId);
 
