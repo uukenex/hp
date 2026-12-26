@@ -32,6 +32,8 @@
   .badge.today { background: #E24B4A; color: #fff; }
   .badge.soon { background: #FAEEDA; color: #854F0B; }
   .badge.past { background: #eee; color: #888; }
+  .badge.since { background: #E6F4EA; color: #1B7A3A; }
+  .sec { font-size: 13px; font-weight: 700; color: #667; margin: 12px 2px 6px; }
   .card .main { flex: 1; min-width: 0; }
   .card .t { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card .s { font-size: 12px; color: #777; margin-top: 2px; }
@@ -268,9 +270,36 @@ function occCard(o, showDate) {
   c.appendChild(m);
   return c;
 }
+/* 시작일 기준 경과일: 시작일을 1일로 세면 시작일 당일이 D+1 */
+function elapsedInfo(it) {
+  var a = parse(it.baseDate), b = parse(today);
+  var diff = Math.round((Date.UTC(b.y, b.m - 1, b.d) - Date.UTC(a.y, a.m - 1, a.d)) / 86400000);
+  var n = diff + (it.countFromOne === 1 ? 1 : 0);
+  if (n > 0) return { text: 'D+' + n, sub: n + '일째', cls: 'since' };
+  if (n === 0) return { text: 'D-DAY', sub: '오늘이 시작일', cls: 'today' };
+  return { text: 'D-' + (-n), sub: '시작 전', cls: 'soon' };
+}
+function sinceCard(it) {
+  var info = elapsedInfo(it);
+  var c = el('div', 'card');
+  var b = el('div', 'badge ' + info.cls, info.text);
+  c.appendChild(b);
+  var m = el('div', 'main');
+  m.appendChild(el('div', 't', '💕 ' + it.title + ' · ' + info.sub));
+  m.appendChild(el('div', 's', '시작 ' + niceDate(it.baseDate) + (it.memo ? ' · ' + it.memo : '')));
+  c.appendChild(m);
+  return c;
+}
 function renderUpcoming() {
   var box = document.getElementById('tab-up');
   box.innerHTML = '';
+  var ddays = items.filter(function(it) { return it.itemType !== 'BIRTHDAY'; });
+  if (ddays.length) {
+    box.appendChild(el('div', 'sec', '시작일부터 지난 날'));
+    ddays.forEach(function(it) { box.appendChild(sinceCard(it)); });
+    if (upcoming.length) box.appendChild(el('div', 'sec', '다가오는 기념일'));
+  }
+  if (!upcoming.length && ddays.length) return;
   if (!upcoming.length) {
     var e = el('div', 'empty');
     e.appendChild(document.createTextNode('다가오는 기념일이 없습니다.'));
@@ -353,7 +382,7 @@ function renderList() {
   items.forEach(function(it) {
     var c = el('div', 'card');
     var m = el('div', 'main');
-    m.appendChild(el('div', 't', (it.itemType === 'BIRTHDAY' ? '🎂 ' : '💕 ') + it.title));
+    m.appendChild(el('div', 't', (it.itemType === 'BIRTHDAY' ? '🎂 ' : '💕 ') + it.title + (it.itemType === 'BIRTHDAY' ? '' : ' · ' + elapsedInfo(it).text)));
     m.appendChild(el('div', 's', itemSummary(it)));
     m.appendChild(el('div', 's', '알림: ' + notifyText(it.notifyDays)));
     c.appendChild(m);
