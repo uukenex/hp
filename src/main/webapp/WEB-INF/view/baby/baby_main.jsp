@@ -59,7 +59,7 @@
   .st.sleep.on { background: var(--amber-soft); }
   .st.wash { grid-column: 1 / -1; background: var(--card); border: 1px solid var(--line); cursor: pointer; }
   .st.wash.on { background: var(--green-soft); border-color: var(--green); }
-  .st .next { font-size: 12px; font-weight: 700; color: var(--green); margin-top: 4px; }
+  .st .next { font-size: 12px; font-weight: 700; color: var(--green); margin-top: 4px; white-space: pre-line; }
   .st .prog { height: 6px; border-radius: 3px; background: var(--bg); margin-top: 8px; overflow: hidden; }
   .st .prog i { display: block; height: 100%; background: var(--green); }
 
@@ -395,7 +395,7 @@ function paintDay() {
   // 브레짜 세척 타이머
   document.getElementById('stWashBox').classList.toggle('on', !!st.washing);
   document.getElementById('stWashProg').style.display = st.washing ? 'block' : 'none';
-  document.getElementById('stFeedNext').textContent = st.feedAtWashEndMin != null ? '세척 끝(' + hm(st.washLog.endAt) + ')엔 ' + ago(st.feedAtWashEndMin) : '';
+  document.getElementById('stFeedNext').textContent = st.feedAtWashEndMin != null ? '세척 끝(' + hm(st.washLog.endAt) + ')엔\n' + ago(st.feedAtWashEndMin) : '';
   if (st.washing) {
     document.getElementById('stWash').textContent = dur(st.washLeftMin) + ' 남음';
     document.getElementById('stWashSub').textContent = hm(st.washLog.startAt) + ' 시작 · ' + hm(st.washLog.endAt) + '에 끝나요';
