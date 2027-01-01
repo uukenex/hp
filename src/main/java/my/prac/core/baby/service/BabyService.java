@@ -159,10 +159,13 @@ public class BabyService {
         return dao.getLog(logId);
     }
 
+    /** 베이비브레짜 세척기 한 번 도는 시간(분) */
+    private static final int WASH_MIN = 88;
+
     /** 입력값 검증/정리. 문제가 있으면 오류 메시지 */
     public String normalize(BabyLogDto d) {
         String t = d.getLogType();
-        if (!Arrays.asList("FORMULA", "BREAST", "SOLID", "SLEEP", "DIAPER", "GROWTH", "TEMP", "MEDICINE", "PAIN").contains(t)) return "기록 종류를 확인해 주세요.";
+        if (!Arrays.asList("FORMULA", "BREAST", "SOLID", "SLEEP", "DIAPER", "GROWTH", "TEMP", "MEDICINE", "PAIN", "WASH").contains(t)) return "기록 종류를 확인해 주세요.";
         LocalDateTime start, end = null;
         try {
             start = parse(d.getStartAt());
@@ -175,6 +178,7 @@ public class BabyService {
         d.setStartAt(fmt(start));
         d.setEndAt(end == null ? null : fmt(end));
         if (!"SLEEP".equals(t) && !"BREAST".equals(t) && !"PAIN".equals(t)) d.setEndAt(null);
+        if ("WASH".equals(t)) d.setEndAt(fmt(start.plusMinutes(WASH_MIN)));   // 세척은 정해진 시간 뒤에 끝남
 
         String memo = stripEmoji(d.getMemo());
         d.setMemo(memo.length() > 300 ? memo.substring(0, 300) : memo);
@@ -236,6 +240,10 @@ public class BabyService {
             BabyLogDto open = dao.getOpenPain(d.getBabyId());
             if (open != null && open.getLogId() != d.getLogId()) return "이미 배가 아픈 중으로 기록되어 있습니다.";
         }
+        if ("WASH".equals(d.getLogType()) && before == null) {           // 세척기는 한 번에 하나만
+            BabyLogDto last = dao.getLastOfType(d.getBabyId(), "WASH");
+            if (last != null && parse(last.getEndAt()).isAfter(now())) return "이미 세척 중이에요.";
+        }
         if (before == null) {
             d.setCreatedBy(me);
             dao.insertLog(d);
@@ -286,6 +294,21 @@ public class BabyService {
             status.put("paining", true);
             status.put("painStartAt", openPain.getStartAt());
             status.put("painLogId", openPain.getLogId());
+        }
+        BabyLogDto wash = dao.getLastOfType(babyId, "WASH");
+        if (wash != null && wash.getEndAt() != null) {
+            LocalDateTime washEnd = parse(wash.getEndAt());
+            if (washEnd.isAfter(now)) {
+                status.put("washing", true);
+                status.put("washLog", wash);
+                status.put("washLeftMin", (Duration.between(now, washEnd).getSeconds() + 59) / 60);
+                status.put("washTotalMin", WASH_MIN);
+                if (lastFeed != null) {    // 세척이 끝나는 시점에 마지막 수유가 얼마나 지나 있을지
+                    status.put("feedAtWashEndMin", Duration.between(parse(lastFeed.getStartAt()), washEnd).toMinutes());
+                }
+            } else {
+                status.put("washDoneAt", wash.getEndAt());
+            }
         }
         m.put("status", status);
         return m;
@@ -426,6 +449,7 @@ public class BabyService {
                 else if ("TEMP".equals(type)) text = "체온 " + trimNum(d.getTempC()) + "℃를 기록했어요";
                 else if ("MEDICINE".equals(type)) text = "투약을 기록했어요 (" + d.getMemo() + ")";
                 else if ("DIAPER".equals(type)) text = ("PEE".equals(d.getDetail()) ? "소변" : "POOP".equals(d.getDetail()) ? "대변" : "소변·대변") + " 기저귀를 갈았어요 (" + t + ")" + diaperWarn(d.getMemo());
+                else if ("WASH".equals(type)) text = "브레짜 세척을 시작했어요 (" + parse(d.getEndAt()).toLocalTime() + "에 끝나요)";
                 else if ("GROWTH".equals(type)) text = "성장을 기록했어요 (" + growthText(d) + ")";
                 else return;
             }
@@ -445,6 +469,7 @@ public class BabyService {
         if ("TEMP".equals(t)) return "체온";
         if ("MEDICINE".equals(t)) return "투약";
         if ("PAIN".equals(t)) return "배아픔";
+        if ("WASH".equals(t)) return "브레짜 세척";
         return "";
     }
 

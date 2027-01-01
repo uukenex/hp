@@ -57,6 +57,11 @@
   .st.feed { background: var(--blue-soft); }
   .st.sleep { background: var(--accent-soft); }
   .st.sleep.on { background: var(--amber-soft); }
+  .st.wash { grid-column: 1 / -1; background: var(--card); border: 1px solid var(--line); cursor: pointer; }
+  .st.wash.on { background: var(--green-soft); border-color: var(--green); }
+  .st .next { font-size: 12px; font-weight: 700; color: var(--green); margin-top: 4px; }
+  .st .prog { height: 6px; border-radius: 3px; background: var(--bg); margin-top: 8px; overflow: hidden; }
+  .st .prog i { display: block; height: 100%; background: var(--green); }
 
   .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
   .quick button { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 12px 2px 9px; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 4px; }
@@ -181,8 +186,9 @@
       </div>
 
       <div class="status">
-        <div class="st feed"><div class="l">마지막 수유</div><div class="v" id="stFeed">-</div><div class="s" id="stFeedSub"></div></div>
+        <div class="st feed"><div class="l">마지막 수유</div><div class="v" id="stFeed">-</div><div class="s" id="stFeedSub"></div><div class="next" id="stFeedNext"></div></div>
         <div class="st sleep" id="stSleepBox"><div class="l" id="stSleepLabel">수면</div><div class="v" id="stSleep">-</div><div class="s" id="stSleepSub"></div></div>
+        <div class="st wash" id="stWashBox" onclick="openWash()"><div class="l">🧼 베이비브레짜 세척</div><div class="v" id="stWash">-</div><div class="s" id="stWashSub"></div><div class="prog" id="stWashProg" style="display:none;"><i id="stWashBar"></i></div></div>
       </div>
 
       <div class="quick">
@@ -194,7 +200,6 @@
         <button type="button" onclick="openSheet('GROWTH')"><span class="ic">📏</span>성장</button>
         <button type="button" onclick="openSheet('TEMP')"><span class="ic">🌡️</span>체온</button>
         <button type="button" onclick="openSheet('MEDICINE')"><span class="ic">💊</span>투약</button>
-        <button type="button" id="painBtn" style="grid-column:1/-1;" onclick="openSheet('PAIN')"><span class="ic" id="painIc">🤰</span><span id="painBtnTxt">엄마 배아픔</span></button>
       </div>
 
       <div class="sum" id="sum"></div>
@@ -218,7 +223,8 @@ var DOW = ['일', '월', '화', '수', '목', '금', '토'];
 var TYPES = {
   FORMULA: { ic: '🍼', name: '분유' }, BREAST: { ic: '🤱', name: '모유' }, SOLID: { ic: '🥣', name: '이유식' },
   SLEEP: { ic: '😴', name: '수면' }, DIAPER: { ic: '🩲', name: '기저귀' }, GROWTH: { ic: '📏', name: '성장' },
-  TEMP: { ic: '🌡️', name: '체온' }, MEDICINE: { ic: '💊', name: '투약' }, PAIN: { ic: '🤰', name: '배아픔' }
+  TEMP: { ic: '🌡️', name: '체온' }, MEDICINE: { ic: '💊', name: '투약' }, PAIN: { ic: '🤰', name: '배아픔' },
+  WASH: { ic: '🧼', name: '브레짜 세척' }
 };
 
 var state = { babies: [], baby: null, today: '', date: '', logs: [], summary: null, tab: 'today' };
@@ -346,6 +352,7 @@ function describe(l) {
     if (prev) txt += ' · 간격 ' + dur(Math.round((new Date(fromServer(l.startAt)) - new Date(fromServer(prev))) / 60000));
     return txt;
   }
+  if (t === 'WASH') return '브레짜 세척 (' + hm(l.startAt) + '~' + hm(l.endAt) + ')';
   if (t === 'DIAPER') return l.detail === 'PEE' ? '소변' : l.detail === 'POOP' ? '대변' : '소변 + 대변';
   if (t === 'GROWTH') {
     var p = [];
@@ -385,10 +392,18 @@ function paintDay() {
     document.getElementById('stSleepSub').textContent = st.awakeMin != null ? '깬 지 경과' : '기록 없음';
   }
 
-  // 배아픔 상태
-  document.getElementById('painBtnTxt').textContent = st.paining ? '괜찮아짐 (' + hm(st.painStartAt) + '부터 아픔)' : '엄마 배아픔';
-  document.getElementById('painIc').textContent = st.paining ? '😌' : '🤰';
-  document.getElementById('painBtn').style.borderColor = st.paining ? '#e5484d' : '';
+  // 브레짜 세척 타이머
+  document.getElementById('stWashBox').classList.toggle('on', !!st.washing);
+  document.getElementById('stWashProg').style.display = st.washing ? 'block' : 'none';
+  document.getElementById('stFeedNext').textContent = st.feedAtWashEndMin != null ? '세척 끝(' + hm(st.washLog.endAt) + ')엔 ' + ago(st.feedAtWashEndMin) : '';
+  if (st.washing) {
+    document.getElementById('stWash').textContent = dur(st.washLeftMin) + ' 남음';
+    document.getElementById('stWashSub').textContent = hm(st.washLog.startAt) + ' 시작 · ' + hm(st.washLog.endAt) + '에 끝나요';
+    document.getElementById('stWashBar').style.width = Math.max(0, Math.min(100, (st.washTotalMin - st.washLeftMin) / st.washTotalMin * 100)) + '%';
+  } else {
+    document.getElementById('stWash').textContent = '눌러서 시작 (88분)';
+    document.getElementById('stWashSub').textContent = st.washDoneAt ? '마지막 세척 ' + (+st.washDoneAt.substring(5, 7)) + '/' + (+st.washDoneAt.substring(8, 10)) + ' ' + hm(st.washDoneAt) + ' 완료' : '';
+  }
 
   // 일일 요약
   var sum = document.getElementById('sum'); sum.innerHTML = '';
@@ -400,8 +415,9 @@ function paintDay() {
 
   // 타임라인 (최신순)
   var tl = document.getElementById('timeline'); tl.innerHTML = '';
-  if (!state.logs.length) { tl.appendChild(el('div', 'empty', '이 날 기록이 없습니다. 위 버튼으로 기록해 보세요.')); return; }
-  var list = state.logs.slice().sort(function(a, b) { return a.startAt < b.startAt ? 1 : a.startAt > b.startAt ? -1 : b.logId - a.logId; });
+  var shown = state.logs.filter(function(l) { return l.logType !== 'PAIN'; });   // 엄마 배아픔 기록은 가림
+  if (!shown.length) { tl.appendChild(el('div', 'empty', '이 날 기록이 없습니다. 위 버튼으로 기록해 보세요.')); return; }
+  var list = shown.sort(function(a, b) { return a.startAt < b.startAt ? 1 : a.startAt > b.startAt ? -1 : b.logId - a.logId; });
   list.forEach(function(l) {
     var it = el('div', 'it');
     var sameDay = l.startAt.substring(0, 10) === state.date;
@@ -417,6 +433,12 @@ function paintDay() {
     it.addEventListener('click', function() { openSheet(l.logType, l); });
     tl.appendChild(it);
   });
+}
+
+/* 세척 중이면 그 기록을 수정/삭제, 아니면 새로 시작 */
+function openWash() {
+  var st = state.summary && state.summary.status ? state.summary.status : {};
+  openSheet('WASH', st.washing ? st.washLog : undefined);
 }
 
 /* ===== 입력 시트 ===== */
@@ -576,6 +598,10 @@ function openSheet(type, log) {
       if (editing) timeField('괜찮아진 시간 (비워 두면 아픈 중)', 'endAt', false);
       collect = function() { return {}; };
     }
+  } else if (type === 'WASH') {
+    timeField('세척 시작한 시간', 'startAt', true);
+    body.appendChild(el('div', 'muted', '시작한 시간부터 88분 뒤에 끝나요.' + (editing ? ' 잘못 눌렀으면 삭제해 주세요.' : '')));
+    collect = function() { return {}; };
   } else if (type === 'DIAPER') {
     timeField('시간', 'startAt', true);
     var conds = ['정상', '묽음', '단단함', '노란색', '녹색', '갈색', '빨간색', '검정색'];
@@ -746,11 +772,11 @@ function loadStats() {
       card.appendChild(el('div', 'muted', cnt ? '기록된 날 평균 ' + fmt(Math.round(tot / cnt * 10) / 10) + unit : '기록이 없습니다.'));
       box.appendChild(card);
     }
-    days.forEach(function(d) { d.diaper = d.pee + d.poop; });
     chart('분유량 (최근 7일)', 'formulaMl', function(v) { return numStr(Math.round(v)); }, '', 'ml');
     chart('수유 횟수 (분유 + 모유)', 'feedCount', function(v) { return String(Math.round(v)); }, 'blue', '회');
     chart('수면 시간', 'sleepMin', function(v) { return (Math.round(v / 6) / 10) + 'h'; }, 'amber', '');
-    chart('기저귀 횟수', 'diaper', function(v) { return String(Math.round(v)); }, 'blue', '회');
+    chart('💧 소변 횟수', 'pee', function(v) { return String(Math.round(v * 10) / 10); }, 'blue', '회');
+    chart('💩 대변 횟수', 'poop', function(v) { return String(Math.round(v * 10) / 10); }, 'amber', '회');
   }).catch(function() { box.appendChild(el('div', 'empty', '통계를 불러오지 못했습니다.')); });
 }
 
